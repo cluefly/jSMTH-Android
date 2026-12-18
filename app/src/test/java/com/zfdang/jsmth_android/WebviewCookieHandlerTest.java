@@ -47,4 +47,19 @@ public class WebviewCookieHandlerTest {
     assertTrue(WebviewCookieHandler.isNewsmthHost("wap.newsmth.net"));
     assertTrue(!WebviewCookieHandler.isNewsmthHost("example.com"));
   }
+
+  @Test
+  public void preservesNForumRouteCookie() {
+    String header = "__Host-nForumRoute=v2-25-a; main[UTMPUSERID]=mozilla";
+    assertTrue(WebviewCookieHandler.hasCookie(header, WebviewCookieHandler.NFORUM_ROUTE_COOKIE));
+    assertTrue(!WebviewCookieHandler.hasCookie("main[UTMPUSERID]=mozilla", WebviewCookieHandler.NFORUM_ROUTE_COOKIE));
+    List<Cookie> cookies = WebviewCookieHandler.cookiesForUrl(WWW, header);
+    assertEquals(2, cookies.size());
+    assertEquals("__Host-nForumRoute", cookies.get(0).name());
+    assertEquals("v2-25-a", cookies.get(0).value());
+
+    Cookie parsedRoute = Cookie.parse(WWW, "__Host-nForumRoute=v2-25-a; Path=/; Secure; HttpOnly");
+    assertTrue(parsedRoute.hostOnly());
+    assertTrue(!parsedRoute.toString().toLowerCase().contains("domain="));
+  }
 }

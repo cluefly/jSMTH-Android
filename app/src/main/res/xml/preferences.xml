@@ -6,14 +6,6 @@
     <CheckBoxPreference
         app:iconSpaceReserved="false"
         android:defaultValue="on"
-        android:key="setting_login_with_verification"
-        android:summaryOff="使用简单登录"
-        android:summaryOn="使用带验证的登录"
-        android:title="登录方式"/>
-
-    <CheckBoxPreference
-        app:iconSpaceReserved="false"
-        android:defaultValue="on"
         android:key="launch_hottopic_as_entry"
         android:summaryOff="打开收藏页面"
         android:summaryOn="打开导读页面"

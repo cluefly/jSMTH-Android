@@ -73,6 +73,10 @@ public class SMTHHelper {
 
   // WWW service of SMTH, but actually most of services are actually from nForum
   static private final String SMTH_WWW_URL = "https://www.newsmth.net/";
+  static private final String NFORUM_BOOTSTRAP_URL = "https://www.newsmth.net/nForum/index";
+  private static final long ROUTE_REFRESH_COOLDOWN_MS = 5_000L;
+  private final Object nForumRouteLock = new Object();
+  private long lastRouteRefreshMs = 0L;
   static private final String SMTH_IMAGE_PREFIX_CDN = "https://static.newsmth.net";
   static private final String SMTH_IMAGE_PREFIX_DIRECT = "https://www.newsmth.net";
   // Mobile service of SMTH; this is used for webchat sharing & open in browser
@@ -220,7 +224,18 @@ public class SMTHHelper {
       @Override
       public Response intercept(Chain chain) throws IOException {
         Request request = chain.request().newBuilder().header("User-Agent", USER_AGENT).build();
-        return chain.proceed(request);
+        boolean isNForumXhr = "www.newsmth.net".equalsIgnoreCase(request.url().host())
+            && request.url().encodedPath().startsWith("/nForum/")
+            && request.header("X-Requested-With") != null;
+        if (isNForumXhr && !WebviewCookieHandler.hasNForumRouteCookie()) {
+          ensureNForumRouteCookie();
+        }
+        Response response = chain.proceed(request);
+        if (response.code() == 502 && isNForumXhr && refreshNForumRouteCookie()) {
+          response.close();
+          return chain.proceed(request);
+        }
+        return response;
       }
     }).addNetworkInterceptor(new Interceptor() {
       // for error response, do not cache its content
@@ -256,28 +271,37 @@ public class SMTHHelper {
     wService = wRetrofit.create(SMTHWWWService.class);
   }
 
-  // query active user status
-  // since wService.queryActiveUserStatus does not return correct faceurl, try to
-  // query user information again
-  public static Observable<UserStatus> queryActiveUserStatus() {
-    final SMTHHelper helper = SMTHHelper.getInstance();
-    return helper.wService.queryActiveUserStatus()
-        .subscribeOn(Schedulers.io())
-        .observeOn(Schedulers.io())
-        .map(new Function<UserStatus, UserStatus>() {
-          @Override
-          public UserStatus apply(@NonNull UserStatus userStatus) throws Exception {
-            String userid = userStatus.getId();
-            if (userid != null && !userid.equals("guest")) {
-              // get correct faceURL
-              UserInfo user = helper.wService.queryUserInformation(userid).blockingFirst();
-              if (user != null) {
-                userStatus.setFace_url(user.getFace_url());
-              }
-            }
-            return userStatus;
-          }
-        });
+  /**
+   * Ensures the __Host-nForumRoute cookie is present in the shared cookie jar.
+   * Requests to www.newsmth.net/nForum/* with X-Requested-With return HTTP 502
+   * unless this cookie was first issued by a plain GET without X-Requested-With.
+   */
+  public boolean ensureNForumRouteCookie() {
+    if (WebviewCookieHandler.hasNForumRouteCookie()) {
+      return true;
+    }
+    return refreshNForumRouteCookie();
+  }
+
+  private boolean refreshNForumRouteCookie() {
+    synchronized (nForumRouteLock) {
+      long now = android.os.SystemClock.elapsedRealtime();
+      if (now - lastRouteRefreshMs < ROUTE_REFRESH_COOLDOWN_MS && WebviewCookieHandler.hasNForumRouteCookie()) {
+        return true;
+      }
+      lastRouteRefreshMs = now;
+      Request bootstrap = new Request.Builder()
+          .url(NFORUM_BOOTSTRAP_URL)
+          .header("Cache-Control", "no-cache")
+          .build();
+      try (Response response = mHttpClient.newCall(bootstrap).execute()) {
+        WebviewCookieHandler.flush();
+        return response.isSuccessful() && WebviewCookieHandler.hasNForumRouteCookie();
+      } catch (Exception e) {
+        Log.w(TAG, "bootstrap nForum route cookie failed: " + e.getClass().getSimpleName());
+        return false;
+      }
+    }
   }
 
   private static Bitmap loadResizedBitmapFromFile(final String filename, final int targetWidth, final int targetHeight,

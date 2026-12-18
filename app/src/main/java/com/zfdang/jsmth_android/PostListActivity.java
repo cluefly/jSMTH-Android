@@ -329,7 +329,7 @@ public class PostListActivity extends SMTHBaseActivity
                   .setTitle("需要登录或阅读验证")
                   .setMessage(e.getMessage())
                   .setPositiveButton("登录", (dialog, which) ->
-                      startActivityForResult(new Intent(PostListActivity.this, LoginActivity.class), LOGIN_REQUEST_CODE))
+                      startActivityForResult(new Intent(PostListActivity.this, WebviewLoginActivity.class), LOGIN_REQUEST_CODE))
                   .setNegativeButton("取消", null)
                   .show();
               return;

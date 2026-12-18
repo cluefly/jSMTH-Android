@@ -25,6 +25,7 @@ import okhttp3.HttpUrl;
  */
 public final class WebviewCookieHandler implements CookieJar {
     static final String USER_ID_COOKIE = "main[UTMPUSERID]";
+    static final String NFORUM_ROUTE_COOKIE = "__Host-nForumRoute";
     private static final String[] SESSION_COOKIE_NAMES = {
             USER_ID_COOKIE, "main[UTMPKEY]", "main[UTMPNUM]", "main[XWJOKE]"
     };
@@ -40,8 +41,15 @@ public final class WebviewCookieHandler implements CookieJar {
     @Override
     public void saveFromResponse(HttpUrl url, List<Cookie> cookies) {
         String urlString = url.toString();
+        boolean shouldFlush = false;
         for (Cookie cookie : cookies) {
             webviewCookieManager.setCookie(urlString, cookie.toString());
+            if (NFORUM_ROUTE_COOKIE.equals(cookie.name()) || USER_ID_COOKIE.equals(cookie.name())) {
+                shouldFlush = true;
+            }
+        }
+        if (shouldFlush) {
+            webviewCookieManager.flush();
         }
     }
 
@@ -68,9 +76,25 @@ public final class WebviewCookieHandler implements CookieJar {
         return userIdFromPairs(pairs);
     }
 
+    /** True when the www.newsmth.net store holds the nForum routing cookie. */
+    public static boolean hasNForumRouteCookie() {
+        CookieManager manager = CookieManager.getInstance();
+        return hasCookie(manager.getCookie("https://www.newsmth.net/"), NFORUM_ROUTE_COOKIE);
+    }
+
+    public static void flush() {
+        CookieManager.getInstance().flush();
+    }
+
+    static boolean hasCookie(String header, String name) {
+        String value = parseCookiePairs(header).get(name);
+        return value != null && !value.isEmpty();
+    }
+
     /**
      * Copies whatever session cookies the WebView stored onto every newsmth host.
      * A host-only cookie set on m/wap would otherwise be invisible to www.
+     * Host-only __Host- / __Secure- cookies are skipped so Domain=.newsmth.net does not break them.
      */
     public static void shareLoginCookiesAcrossHosts() {
         CookieManager manager = CookieManager.getInstance();
@@ -82,8 +106,12 @@ public final class WebviewCookieHandler implements CookieJar {
             manager.flush();
             return;
         }
-        for (Map.Entry<String, String> entry : pairs.entrySet()) {
-            String setCookie = entry.getKey() + "=" + entry.getValue() + "; Domain=.newsmth.net; Path=/";
+        for (String name : SESSION_COOKIE_NAMES) {
+            String value = pairs.get(name);
+            if (value == null || value.isEmpty()) {
+                continue;
+            }
+            String setCookie = name + "=" + value + "; Domain=.newsmth.net; Path=/";
             for (String url : NEWSMTH_URLS) {
                 manager.setCookie(url, setCookie);
             }
@@ -94,6 +122,18 @@ public final class WebviewCookieHandler implements CookieJar {
     public static void clearLoginCookies() {
         CookieManager manager = CookieManager.getInstance();
         for (String url : NEWSMTH_URLS) {
+            Map<String, String> pairs = parseCookiePairs(manager.getCookie(url));
+            for (String name : pairs.keySet()) {
+                if (NFORUM_ROUTE_COOKIE.equals(name)) {
+                    continue;
+                }
+                if (name.startsWith("__Host-")) {
+                    manager.setCookie(url, name + "=; Max-Age=0; Path=/; Secure");
+                } else {
+                    manager.setCookie(url, name + "=; Max-Age=0; Path=/; Domain=.newsmth.net");
+                    manager.setCookie(url, name + "=; Max-Age=0; Path=/");
+                }
+            }
             for (String name : SESSION_COOKIE_NAMES) {
                 manager.setCookie(url, name + "=; Max-Age=0; Path=/; Domain=.newsmth.net");
                 manager.setCookie(url, name + "=; Max-Age=0; Path=/");

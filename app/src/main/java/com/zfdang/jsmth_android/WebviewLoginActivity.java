@@ -10,12 +10,17 @@ import android.webkit.WebView;
 
 public class WebviewLoginActivity extends SMTHBaseActivity {
 
+    public static final String USERNAME = "USERNAME";
+    public static final String PASSWORD = "PASSWORD";
     private static final String TAG = "WebviewLoginActivity";
     private WebView mWebView;
-    private String url = "https://m.newsmth.net/index";
+    // m.newsmth.net is now a separate SPA session (__Host-kbs-login) that does not
+    // log in nForum. All app data comes from nForum, so log in there directly.
+    private String url = WebviewLoginClient.LOGIN_URL;
 
     private String username;
     private String password;
+    private WebviewLoginClient mLoginClient;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -25,15 +30,24 @@ public class WebviewLoginActivity extends SMTHBaseActivity {
         setSupportActionBar(toolbar);
         if (getSupportActionBar() != null) {
             getSupportActionBar().setDisplayHomeAsUpEnabled(true);
+            getSupportActionBar().setTitle(R.string.action_login);
         }
         toolbar.setNavigationOnClickListener(view -> finish());
 
-        // get username & password
+        // Prefill saved credentials if available; intent extras override Settings.
+        Settings settings = Settings.getInstance();
+        username = settings.getUsername();
+        password = settings.getPassword();
         Bundle extras = getIntent().getExtras();
-        if(extras != null) {
-            username = extras.getString(LoginActivity.USERNAME);
-            password = extras.getString(LoginActivity.PASSWORD);
+        if (extras != null) {
+            if (extras.containsKey(USERNAME)) {
+                username = extras.getString(USERNAME);
+            }
+            if (extras.containsKey(PASSWORD)) {
+                password = extras.getString(PASSWORD);
+            }
         }
+        WebviewCookieHandler.clearLoginCookies();
 
         android.webkit.CookieManager cookieManager = android.webkit.CookieManager.getInstance();
         cookieManager.setAcceptCookie(true);
@@ -131,20 +145,38 @@ public class WebviewLoginActivity extends SMTHBaseActivity {
         };
 
         mWebView.setWebViewClient(webViewClient);
+        webViewClient.attachWebView(mWebView);
+        mLoginClient = webViewClient;
 
-        try {
-            mWebView.loadUrl(url);
-        } catch (Throwable t) {
-            Log.e(TAG, "Exception while loading URL", t);
-            // Show a simple fallback message instead of a white screen
-            if (mWebView != null) {
-                mWebView.loadData("<html><body><h3>加载失败，请检查网络或重试</h3></body></html>", "text/html", "UTF-8");
-            }
-        }
+        // Android WebView injects X-Requested-With: <package>, which causes nginx
+        // on www.newsmth.net/nForum/* to return 502 unless __Host-nForumRoute is set.
+        // Bootstrap the route cookie via OkHttp (no X-Requested-With) first, and also
+        // override X-Requested-With on the initial loadUrl call.
+        io.reactivex.schedulers.Schedulers.io().scheduleDirect(() -> {
+            com.zfdang.jsmth_android.newsmth.SMTHHelper.getInstance().ensureNForumRouteCookie();
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || mWebView == null) {
+                    return;
+                }
+                try {
+                    java.util.Map<String, String> headers = java.util.Collections.singletonMap("X-Requested-With", "");
+                    mWebView.loadUrl(url, headers);
+                } catch (Throwable t) {
+                    Log.e(TAG, "Exception while loading URL", t);
+                    if (mWebView != null) {
+                        mWebView.loadData("<html><body><h3>加载失败，请检查网络或重试</h3></body></html>", "text/html", "UTF-8");
+                    }
+                }
+            });
+        });
     }
 
     @Override
     protected void onDestroy() {
+        if (mLoginClient != null) {
+            mLoginClient.stopPolling();
+            mLoginClient = null;
+        }
         // 正确清理 WebView 以防止内存泄漏和崩溃
         if (mWebView != null) {
             mWebView.stopLoading();

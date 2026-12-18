@@ -456,7 +456,7 @@ public class MainActivity extends SMTHBaseActivity
     if (requestCode == LOGIN_ACTIVITY_REQUEST_CODE) {
 //      Log.d(TAG, "receive login result, resultCode = " + resultCode);
       if (resultCode == RESULT_OK) {
-        String id = data != null ? data.getStringExtra(LoginActivity.USERNAME) : null;
+        String id = data != null ? data.getStringExtra(WebviewLoginActivity.USERNAME) : null;
         if (id == null || id.isEmpty()) {
           id = WebviewCookieHandler.readLoginUserId();
         }
@@ -473,6 +473,14 @@ public class MainActivity extends SMTHBaseActivity
         } else {
           applyCookieLogin();
           UpdateNavigationViewHeader();
+        }
+        // always land on the home page (首页导读) after a successful login
+        Fragment current = getSupportFragmentManager().findFragmentById(R.id.content_frame);
+        if (current != hotTopicFragment) {
+          onNavigationItemID(R.id.nav_guidance);
+        }
+        if (mNavigationView != null) {
+          mNavigationView.setCheckedItem(R.id.nav_guidance);
         }
       }
       updateUserStatusNow();
@@ -685,9 +693,6 @@ public class MainActivity extends SMTHBaseActivity
         Toast.makeText(this, "请在系统应用设置中管理消息通知", Toast.LENGTH_SHORT).show();
       }
       return true;
-    } else if (id == R.id.main_action_child_safety) {
-      startActivity(new Intent(this, ChildSafetyActivity.class));
-      return true;
     } else if (id == R.id.main_action_login) {
       onLogin();
       return true;
@@ -703,8 +708,7 @@ public class MainActivity extends SMTHBaseActivity
   }
 
   public void onLogin() {
-    // still use the previous login method
-    Intent intent = new Intent(this, LoginActivity.class);
+    Intent intent = new Intent(this, WebviewLoginActivity.class);
     startActivityForResult(intent, LOGIN_ACTIVITY_REQUEST_CODE);
   }
 
@@ -805,9 +809,6 @@ public class MainActivity extends SMTHBaseActivity
     intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
     startActivity(intent);
     activity.finish();
-  }
-
-  public void testCodes() {
   }
 
   @Override public void onClick(View v) {

@@ -25,8 +25,6 @@
       android:orderInCategory="4"
       android:title="@string/action_logout"
       app:showAsAction="never"/>
-  <item android:id="@+id/main_action_child_safety"
-      android:title="@string/child_safety_title" android:orderInCategory="6" app:showAsAction="never"/>
   <item android:id="@+id/main_action_notifications"
       android:title="开启消息通知" android:orderInCategory="7" app:showAsAction="never"/>
 </menu>

@@ -229,22 +229,6 @@ public class Settings {
     }
   }
 
-  // use normal login, or with verification
-  private static final String LOGIN_WITH_VERIFICATION = "LOGIN_WITH_VERIFICATION";
-  private boolean bLoginWithVerification;
-
-  public boolean isLoginWithVerification() {
-    return bLoginWithVerification;
-  }
-
-  public void setLoginWithVerification(boolean value) {
-    if (this.bLoginWithVerification != value) {
-      this.bLoginWithVerification = value;
-      mEditor.putBoolean(LOGIN_WITH_VERIFICATION, this.bLoginWithVerification);
-      mEditor.commit();
-    }
-  }
-
   // load image from cdn, or from smth website directly
   // https://www.mysmth.net/nForum/#!article/PocketLife/3100239
   // https://static.mysmth.net/nForum/#!article/PocketLife/3100239
@@ -516,7 +500,6 @@ public class Settings {
     mTarget = mPreference.getString(FORWARD_TAEGET, "");
 
     bLoadOriginalImage = mPreference.getBoolean(LOAD_ORIGINAL_IMAGE, true);
-    bLoginWithVerification = mPreference.getBoolean(LOGIN_WITH_VERIFICATION, true);
     bImageSourceCDN = mPreference.getBoolean(IMAGE_SOURCE_CDN, true);
     bImageGridMode = mPreference.getBoolean(IMAGE_GRID_MODE, false);
 

@@ -18,20 +18,14 @@ import androidx.work.WorkerParameters;
 import com.zfdang.SMTHApplication;
 import com.zfdang.jsmth_android.Settings;
 import com.zfdang.jsmth_android.WebviewCookieHandler;
-import com.zfdang.jsmth_android.helpers.MakeList;
-import com.zfdang.jsmth_android.newsmth.AjaxResponse;
 import com.zfdang.jsmth_android.newsmth.SMTHHelper;
 import com.zfdang.jsmth_android.newsmth.UserInfo;
 import com.zfdang.jsmth_android.newsmth.UserStatus;
 
-import java.util.List;
 import java.util.concurrent.TimeUnit;
 
-import io.reactivex.Observer;
-import io.reactivex.disposables.Disposable;
 import io.reactivex.functions.Function;
 import io.reactivex.observers.DisposableObserver;
-import io.reactivex.schedulers.Schedulers;
 
 public class MaintainUserStatusWorker extends Worker {
 
@@ -82,10 +76,9 @@ public class MaintainUserStatusWorker extends Worker {
         helper.wService.queryActiveUserStatus()
                 .onErrorReturn(error -> {
                     // ajax_session.json answers 403 HTML ("IP已被封禁") or 500 while the
-                    // WebView session cookie is still valid. Same fallback as the public
-                    // nForum userscript: identity comes from main[UTMPUSERID].
+                    // nForum session cookie is still valid. Let the next stage check /nForum/.
                     Log.w(TAG, "ajax_session failed: " + error.getClass().getSimpleName());
-                    return userStatusFromCookie();
+                    return new UserStatus();
                 })
                 .map(new Function<UserStatus, UserStatus>() {
             @Override
@@ -96,98 +89,12 @@ public class MaintainUserStatusWorker extends Worker {
                     userStatus = new UserStatus();
                 }
 
-                // ajax_session may return guest even after WebView login.
-                // Only keep the cookie identity when the mobile session is not expired.
+                // ajax_session may return 403 or guest even with a valid nForum session.
+                // Check /nForum/ directly to read the authoritative viewer id or confirm expiry.
                 if (userStatus.getId() == null || TextUtils.equals(userStatus.getId(), "guest")) {
-                    String cookieId = WebviewCookieHandler.readLoginUserId();
-                    if (cookieId != null && isWebSessionValid(helper)) {
-                        userStatus.setId(cookieId);
-                        userStatus.setIs_login(true);
-                    } else if (userStatus.getId() == null) {
-                        userStatus.setId("guest");
-                    }
+                    userStatus = queryNForumPageStatus(helper);
                 }
-
-                //Log.d(TAG, "call: " + "2.2 user not logined, try to login now...");
-                if (Settings.getInstance().isLoginWithVerification()) {
-                    // if login with gesture verification, skip the login attempt
-                    return userStatus;
-                }
-
-                // check it's logined user, or guest
-                if (!TextUtils.equals(userStatus.getId(), "guest")) {
-                    // logined user, just return the status for next step
-                    // Log.d(TAG, "call: 2.1 valid logined user: " + userStatus.getId());
-                    return userStatus;
-                }
-
-                // now try to login
-                final Settings setting = Settings.getInstance();
-                String username = setting.getUsername();
-                String password = setting.getPassword();
-                boolean bSaveInfo = setting.isSaveInfo();
-                boolean bLastSuccess = setting.isLastLoginSuccess();
-                boolean bUserOnline = setting.isUserOnline();
-                boolean bLoginSuccess = false;
-//                Log.d(TAG, "call: 2.2.1 " + String.format("Autologin: %b, LastSuccess: %b, Online: %b", bAutoLogin, bLastSuccess, bUserOnline));
-                if (bSaveInfo && bLastSuccess && bUserOnline) {
-                    Iterable<Integer> its = helper.wService.login(username, password, "7").map(new Function<AjaxResponse, Integer>() {
-                        @Override
-                        public Integer apply(@NonNull AjaxResponse response) throws Exception {
-                            if (response.getAjax_st() == 1) {
-                                // {"ajax_st":1,"ajax_code":"0005","ajax_msg":"操作成功"}
-                                return AjaxResponse.AJAX_RESULT_OK;
-                            } else if (response.getAjax_code().equals("0005")) {
-                                // {"ajax_st":0,"ajax_code":"0101","ajax_msg":"您的用户名并不存在，或者您的密码错误"}
-                                return AjaxResponse.AJAX_RESULT_FAILED;
-                            }
-                            return AjaxResponse.AJAX_RESULT_UNKNOWN;
-                        }
-                    }).blockingIterable();
-
-                    List<Integer> results = MakeList.makeList(its);
-
-                    //Log.d(TAG, "call: 2.2.2 " + results.size());
-                    if (results != null && results.size() == 1) {
-                        int result = results.get(0);
-                        if (result == AjaxResponse.AJAX_RESULT_OK) {
-                            // set flag, so that we will query user status again
-                            //Log.d(TAG, "call: 2.2.3. Login success");
-                            bLoginSuccess = true;
-                        } else if (result == AjaxResponse.AJAX_RESULT_FAILED) {
-                            // set flag, so that we will not login again next time
-                            //Log.d(TAG, "call: 2.2.4. Login failed");
-                            setting.setLastLoginSuccess(false);
-                        }
-                    }
-                } // if (bAutoLogin && bLastSuccess)
-
-                // try to find new UserStatus only when login success
-                if (bLoginSuccess) {
-                    //Log.d(TAG, "call: " + "2.2.5.1 try to get userstatus again after login action");
-                    UserStatus stat;
-                    try {
-                        stat = SMTHHelper.queryActiveUserStatus().blockingFirst();
-                    } catch (Exception sessionError) {
-                        Log.w(TAG, "post-login session failed: " + sessionError.getClass().getSimpleName());
-                        stat = userStatusFromCookie();
-                    }
-                    if (stat == null) {
-                        stat = new UserStatus();
-                    }
-                    if (stat.getId() == null || TextUtils.equals(stat.getId(), "guest")) {
-                        String cookieId = WebviewCookieHandler.readLoginUserId();
-                        if (cookieId != null) {
-                            stat.setId(cookieId);
-                            stat.setIs_login(true);
-                        } else if (stat.getId() == null) {
-                            stat.setId("guest");
-                        }
-                    }
-                    return stat;
-                } else {
-                    return userStatus;
-                }
+                return userStatus;
             }
         }).map(new Function<UserStatus, UserStatus>() {
             @Override
@@ -243,10 +150,11 @@ public class MaintainUserStatusWorker extends Worker {
                     // get message if user is valid user
                     message = getNotificationMessage(SMTHApplication.activeUser);
                 } else {
-                    if (Settings.getInstance().isUserOnline()) {
+                    boolean wasOnline = Settings.getInstance().isUserOnline();
+                    if (wasOnline) {
                         Settings.getInstance().setUserOnline(false);
                     }
-                    if (WebviewCookieHandler.readLoginUserId() != null) {
+                    if (wasOnline || WebviewCookieHandler.readLoginUserId() != null) {
                         WebviewCookieHandler.clearLoginCookies();
                     }
                     if (updateUserIcon == true) {
@@ -279,33 +187,78 @@ public class MaintainUserStatusWorker extends Worker {
         });
     }
 
-    private static boolean isWebSessionValid(SMTHHelper helper) {
+    private static UserStatus queryNForumPageStatus(SMTHHelper helper) {
+        // m.newsmth.net is a separate SPA session now, and ajax_session.json often returns 403.
+        // Check /nForum/ directly: a logged-in page carries #u_login_out[data-viewer], while a
+        // guest/expired session renders #u_login_form or #f_login.
         okhttp3.Request request = new okhttp3.Request.Builder()
-                .url(SMTHHelper.SMTH_MOBILE_URL + "/index")
+                .url("https://www.newsmth.net/nForum/")
                 .header("Cache-Control", "no-cache")
                 .build();
         try (okhttp3.Response response = helper.mHttpClient.newCall(request).execute()) {
-            if (!response.isSuccessful() || response.body() == null) {
-                return true;
+            if (response.isSuccessful() && response.body() != null) {
+                String html = response.body().string();
+                String viewer = parseNForumViewer(html);
+                if (viewer != null) {
+                    UserStatus status = new UserStatus();
+                    status.setId(viewer);
+                    status.setIs_login(true);
+                    return status;
+                }
+                if (isNForumSessionExpired(html)) {
+                    UserStatus guest = new UserStatus();
+                    guest.setId("guest");
+                    guest.setIs_login(false);
+                    return guest;
+                }
             }
-            String html = response.body().string();
-            return !isMobileSessionExpired(html);
         } catch (Exception e) {
-            Log.w(TAG, "mobile session check failed: " + e.getClass().getSimpleName());
-            return true;
+            Log.w(TAG, "nForum session check failed: " + e.getClass().getSimpleName());
         }
+        return fallbackUserStatus();
     }
 
-    static boolean isMobileSessionExpired(String html) {
+    private static UserStatus fallbackUserStatus() {
+        UserStatus cookieStatus = userStatusFromCookie();
+        if (!TextUtils.equals(cookieStatus.getId(), "guest")) {
+            return cookieStatus;
+        }
+        if (SMTHApplication.isValidUser() && Settings.getInstance().isUserOnline()) {
+            return SMTHApplication.activeUser;
+        }
+        return cookieStatus;
+    }
+
+    static String parseNForumViewer(String html) {
+        if (html == null || html.isEmpty()) {
+            return null;
+        }
+        org.jsoup.nodes.Document doc = org.jsoup.Jsoup.parse(html);
+        org.jsoup.nodes.Element logout = doc.getElementById("u_login_out");
+        if (logout != null) {
+            String viewer = logout.attr("data-viewer").trim();
+            if (!viewer.isEmpty() && !"guest".equalsIgnoreCase(viewer)) {
+                return viewer;
+            }
+        }
+        org.jsoup.nodes.Element body = doc.body();
+        if (body != null) {
+            String viewer = body.attr("data-viewer").trim();
+            if (!viewer.isEmpty() && !"guest".equalsIgnoreCase(viewer)) {
+                return viewer;
+            }
+        }
+        return null;
+    }
+
+    static boolean isNForumSessionExpired(String html) {
         if (html == null || html.isEmpty()) {
             return false;
         }
-        String lower = html.toLowerCase(java.util.Locale.US);
-        if (lower.contains("/user/logout")) {
+        if (html.contains("id=\"u_login_out\"") || html.contains("id='u_login_out'")) {
             return false;
         }
-        return lower.contains("/user/login")
-                && (lower.contains("name=\"passwd\"") || lower.contains("name='passwd'"));
+        return html.contains("id=\"u_login_form\"") || html.contains("id=\"f_login\"");
     }
 
     private static UserStatus userStatusFromCookie() {
